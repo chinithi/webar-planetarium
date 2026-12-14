@@ -1,0 +1,1960 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>WebAR プラネタリウム</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #040818;
+      color: #f0f6ff;
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* 背面カメラ映像レイヤー */
+    #camera-video {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      z-index: 0;
+      opacity: 0;
+      transition: opacity 0.9s ease;
+      background: #040818;
+    }
+
+    #camera-video.active {
+      opacity: 1;
+    }
+
+    /* 部屋をプラネタリウム空間に変える半透明の濃紺オーバーレイ */
+    #night-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      pointer-events: none;
+      background:
+        radial-gradient(ellipse at 50% 35%, rgba(8, 18, 52, 0.92) 0%, rgba(4, 10, 32, 0.96) 60%, rgba(2, 5, 18, 0.99) 100%);
+      transition: background 1s ease;
+    }
+
+    /* カメラ映像が有効なときは半透明にして部屋がほのかに透ける演出 */
+    #night-overlay.ar-mode {
+      background:
+        radial-gradient(ellipse at 50% 35%, rgba(7, 16, 48, 0.56) 0%, rgba(4, 10, 32, 0.72) 62%, rgba(2, 5, 18, 0.84) 100%);
+    }
+
+    /* Three.js キャンバスコンテナ */
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      z-index: 2;
+      cursor: grab;
+    }
+
+    #canvas-container:active {
+      cursor: grabbing;
+    }
+
+    #canvas-container canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* 起動画面オーバーレイ */
+    #start-screen {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 28px;
+      text-align: center;
+      background: radial-gradient(circle at 50% 42%, rgba(12, 24, 68, 0.62) 0%, rgba(3, 7, 22, 0.86) 100%);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      transition: opacity 0.7s ease, visibility 0.7s ease;
+    }
+
+    #start-screen.hidden {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+
+    .start-card {
+      max-width: 400px;
+      width: 100%;
+      padding: 36px 28px 32px;
+      border-radius: 24px;
+      background: linear-gradient(160deg, rgba(16, 30, 74, 0.72), rgba(7, 13, 36, 0.84));
+      border: 1px solid rgba(138, 188, 255, 0.24);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    }
+
+    .emblem {
+      width: 64px;
+      height: 64px;
+      margin: 0 auto 18px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 35% 30%, rgba(140, 200, 255, 0.35), rgba(30, 58, 138, 0.25));
+      border: 1px solid rgba(155, 210, 255, 0.4);
+      box-shadow: 0 0 28px rgba(96, 165, 250, 0.35);
+      font-size: 28px;
+    }
+
+    .start-title {
+      font-size: 1.6rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      margin-bottom: 10px;
+      background: linear-gradient(120deg, #ffffff 0%, #b8ddff 55%, #e4d4ff 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .start-subtitle {
+      font-size: 0.9rem;
+      line-height: 1.7;
+      color: rgba(214, 230, 255, 0.84);
+      margin-bottom: 26px;
+    }
+
+    #start-btn {
+      width: 100%;
+      padding: 15px 24px;
+      border: 1px solid rgba(170, 218, 255, 0.55);
+      border-radius: 999px;
+      background: linear-gradient(135deg, #2563eb 0%, #4f46e5 55%, #6d28d9 100%);
+      color: #ffffff;
+      font-size: 1.02rem;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      cursor: pointer;
+      box-shadow: 0 10px 28px rgba(59, 130, 246, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+      transition: transform 0.18s ease, box-shadow 0.2s ease, filter 0.2s ease;
+    }
+
+    #start-btn:hover {
+      filter: brightness(1.08);
+      box-shadow: 0 12px 34px rgba(79, 70, 229, 0.58);
+    }
+
+    #start-btn:active {
+      transform: scale(0.97);
+    }
+
+    .start-note {
+      margin-top: 16px;
+      font-size: 0.74rem;
+      line-height: 1.6;
+      color: rgba(180, 204, 240, 0.68);
+    }
+
+    /* 上部ステータスHUD */
+    #top-hud {
+      position: fixed;
+      top: calc(14px + env(safe-area-inset-top));
+      left: 16px;
+      right: 16px;
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.6s ease;
+    }
+
+    #top-hud.visible {
+      opacity: 1;
+    }
+
+    .hud-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 7px 13px;
+      border-radius: 999px;
+      background: rgba(8, 16, 42, 0.55);
+      border: 1px solid rgba(148, 197, 255, 0.22);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      font-size: 0.76rem;
+      letter-spacing: 0.04em;
+      color: rgba(226, 238, 255, 0.9);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #60a5fa;
+      box-shadow: 0 0 8px #60a5fa;
+    }
+
+    .status-dot.gyro {
+      background: #34d399;
+      box-shadow: 0 0 8px #34d399;
+    }
+
+    /* トースト通知 */
+    #toast {
+      position: fixed;
+      top: calc(62px + env(safe-area-inset-top));
+      left: 50%;
+      transform: translateX(-50%) translateY(-8px);
+      z-index: 15;
+      padding: 9px 18px;
+      border-radius: 999px;
+      background: rgba(12, 24, 58, 0.82);
+      border: 1px solid rgba(148, 197, 255, 0.32);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      font-size: 0.8rem;
+      color: #e6f2ff;
+      white-space: nowrap;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.35s ease, transform 0.35s ease;
+    }
+
+    #toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* 画面下部コントロールバー */
+    #controls {
+      position: fixed;
+      bottom: calc(20px + env(safe-area-inset-bottom));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 8px;
+      border-radius: 999px;
+      background: rgba(7, 14, 38, 0.62);
+      border: 1px solid rgba(148, 197, 255, 0.24);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.6s ease;
+    }
+
+    #controls.visible {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .ctrl-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 11px 18px;
+      border-radius: 999px;
+      border: 1px solid rgba(156, 203, 255, 0.25);
+      background: rgba(25, 44, 96, 0.55);
+      color: #e8f3ff;
+      font-size: 0.86rem;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background 0.2s ease, border-color 0.2s ease, transform 0.14s ease, box-shadow 0.2s ease;
+    }
+
+    .ctrl-btn:active {
+      transform: scale(0.95);
+    }
+
+    .ctrl-btn.active {
+      background: linear-gradient(135deg, rgba(37, 99, 235, 0.82), rgba(79, 70, 229, 0.82));
+      border-color: rgba(165, 216, 255, 0.6);
+      box-shadow: 0 0 18px rgba(59, 130, 246, 0.4);
+    }
+
+    .ctrl-btn.meteor {
+      background: linear-gradient(135deg, rgba(14, 116, 144, 0.72), rgba(79, 70, 229, 0.78));
+      border-color: rgba(125, 211, 252, 0.48);
+    }
+
+    .ctrl-btn.meteor:hover {
+      box-shadow: 0 0 20px rgba(56, 189, 248, 0.45);
+    }
+
+    @media (max-width: 390px) {
+      .ctrl-btn {
+        padding: 10px 14px;
+        font-size: 0.8rem;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- 背面カメラ映像 -->
+  <video id="camera-video" autoplay playsinline webkit-playsinline muted></video>
+
+  <!-- 半透明の濃紺プラネタリウムオーバーレイ -->
+  <div id="night-overlay"></div>
+
+  <!-- Three.js レンダリング領域 -->
+  <div id="canvas-container"></div>
+
+  <!-- 起動画面 -->
+  <div id="start-screen">
+    <div class="start-card">
+      <div class="emblem" aria-hidden="true">✦</div>
+      <h1 class="start-title">WebAR プラネタリウム</h1>
+      <p class="start-subtitle">
+        スマホの背面カメラとジャイロセンサーを使って、<br />
+        いつもの部屋を360°の満天の星空に変えます。
+      </p>
+      <button id="start-btn" type="button">プラネタリウムを開始</button>
+      <p class="start-note">
+        ※ カメラとモーションセンサーの許可を求められた場合は「許可」をタップしてください。<br />
+        PCブラウザではドラッグ操作で全天を見渡せます。
+      </p>
+    </div>
+  </div>
+
+  <!-- 上部ステータスHUD -->
+  <div id="top-hud">
+    <div class="hud-pill">
+      <span id="mode-dot" class="status-dot"></span>
+      <span id="mode-label">ドラッグ操作</span>
+    </div>
+    <div class="hud-pill" id="heading-pill">北 0° / 仰角 +25°</div>
+  </div>
+
+  <!-- トースト通知 -->
+  <div id="toast"></div>
+
+  <!-- 下部操作ボタン -->
+  <div id="controls">
+    <button id="toggle-constellation-btn" class="ctrl-btn active" type="button">
+      <span>✦</span>
+      <span id="constellation-btn-text">星座線 ON</span>
+    </button>
+    <button id="meteor-btn" class="ctrl-btn meteor" type="button">
+      <span>☄</span>
+      <span>流れ星を流す</span>
+    </button>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.min.js';
+
+    // =========================================================================
+    // DOM要素
+    // =========================================================================
+    const videoEl = document.getElementById('camera-video');
+    const nightOverlayEl = document.getElementById('night-overlay');
+    const containerEl = document.getElementById('canvas-container');
+    const startScreenEl = document.getElementById('start-screen');
+    const startBtn = document.getElementById('start-btn');
+    const topHudEl = document.getElementById('top-hud');
+    const controlsEl = document.getElementById('controls');
+    const modeDotEl = document.getElementById('mode-dot');
+    const modeLabelEl = document.getElementById('mode-label');
+    const headingPillEl = document.getElementById('heading-pill');
+    const toastEl = document.getElementById('toast');
+    const toggleConstellationBtn = document.getElementById('toggle-constellation-btn');
+    const constellationBtnText = document.getElementById('constellation-btn-text');
+    const meteorBtn = document.getElementById('meteor-btn');
+
+    let toastTimer = null;
+    function showToast(message, duration = 2800) {
+      toastEl.textContent = message;
+      toastEl.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.remove('show'), duration);
+    }
+
+    // =========================================================================
+    // Three.js 基本セットアップ
+    // =========================================================================
+    const scene = new THREE.Scene();
+
+    const camera = new THREE.PerspectiveCamera(
+      68,
+      window.innerWidth / window.innerHeight,
+      0.1,
+      400
+    );
+    camera.position.set(0, 0, 0);
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+      powerPreference: 'high-performance'
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setClearColor(0x000000, 0);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    containerEl.appendChild(renderer.domElement);
+
+    // 全体をまとめる天球ルート（起動直後にオリオン座・天の川・月・土星が正面に美しく収まるように配置）
+    const skyRoot = new THREE.Group();
+    skyRoot.rotation.order = 'YXZ';
+    skyRoot.rotation.y = THREE.MathUtils.degToRad(-82);
+    skyRoot.rotation.x = THREE.MathUtils.degToRad(6);
+    scene.add(skyRoot);
+
+    // 天体用ライティング（月と土星に立体的な陰影を与える）
+    const sunLight = new THREE.DirectionalLight(0xfff4e0, 2.4);
+    sunLight.position.set(70, 35, 55);
+    scene.add(sunLight);
+
+    const earthshineLight = new THREE.HemisphereLight(0x6d9bff, 0x162044, 0.34);
+    scene.add(earthshineLight);
+
+    // =========================================================================
+    // 天球座標変換ヘルパー（赤経 RA [時間 0..24], 赤緯 Dec [度 -90..+90] → 3D座標）
+    // =========================================================================
+    function celestialToVector3(raHours, decDeg, radius = 100) {
+      const raRad = THREE.MathUtils.degToRad(raHours * 15);
+      const decRad = THREE.MathUtils.degToRad(decDeg);
+      const cosDec = Math.cos(decRad);
+      // 内側から天球を見上げたときに実際の星空の左右（東が左、西が右）と一致するよう配置
+      const x = -radius * cosDec * Math.sin(raRad);
+      const y = radius * Math.sin(decRad);
+      const z = -radius * cosDec * Math.cos(raRad);
+      return new THREE.Vector3(x, y, z);
+    }
+
+    // ランダムシード付き擬似乱数（毎回美しい星空バランスを再現）
+    function createRng(seed = 20261215) {
+      let s = seed >>> 0;
+      return () => {
+        s = (s * 1664525 + 1013904223) >>> 0;
+        return s / 4294967296;
+      };
+    }
+    const rand = createRng(42077);
+
+    // =========================================================================
+    // 1. 瞬く数千個の恒星パーティクル（カスタムシェーダー）
+    // =========================================================================
+    const starUniforms = {
+      uTime: { value: 0 },
+      uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) }
+    };
+
+    function createStarfield() {
+      const count = 4600;
+      const positions = new Float32Array(count * 3);
+      const colors = new Float32Array(count * 3);
+      const sizes = new Float32Array(count);
+      const phases = new Float32Array(count);
+      const speeds = new Float32Array(count);
+
+      // 恒星のスペクトル型に近い色パレット
+      const palette = [
+        new THREE.Color('#a4c6ff'), // O/B 青白
+        new THREE.Color('#dceaff'), // A 白青
+        new THREE.Color('#ffffff'), // F 純白
+        new THREE.Color('#fff5dc'), // G 黄白
+        new THREE.Color('#ffd6a0'), // K 橙
+        new THREE.Color('#ffb284')  // M 赤橙
+      ];
+      const weights = [0.14, 0.24, 0.26, 0.18, 0.12, 0.06];
+
+      const pickColor = () => {
+        let r = rand();
+        for (let i = 0; i < weights.length; i++) {
+          r -= weights[i];
+          if (r <= 0) return palette[i];
+        }
+        return palette[2];
+      };
+
+      for (let i = 0; i < count; i++) {
+        // 球面一様分布
+        const u = rand();
+        const v = rand();
+        const theta = 2 * Math.PI * u;
+        const phi = Math.acos(2 * v - 1);
+        const radius = 128 + rand() * 34;
+
+        positions[i * 3] = radius * Math.sin(phi) * Math.cos(theta);
+        positions[i * 3 + 1] = radius * Math.cos(phi);
+        positions[i * 3 + 2] = radius * Math.sin(phi) * Math.sin(theta);
+
+        const col = pickColor();
+        const brightness = 0.65 + Math.pow(rand(), 2.2) * 0.45;
+        colors[i * 3] = col.r * brightness;
+        colors[i * 3 + 1] = col.g * brightness;
+        colors[i * 3 + 2] = col.b * brightness;
+
+        // べき乗則で大小の星を自然に分布させる
+        const mag = Math.pow(rand(), 4.2);
+        sizes[i] = 1.6 + mag * 10.5;
+        phases[i] = rand() * Math.PI * 2;
+        speeds[i] = 0.9 + rand() * 3.1;
+      }
+
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geometry.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
+      geometry.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+      geometry.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+      geometry.setAttribute('aSpeed', new THREE.BufferAttribute(speeds, 1));
+
+      const material = new THREE.ShaderMaterial({
+        uniforms: starUniforms,
+        vertexShader: /* glsl */ `
+          attribute vec3 aColor;
+          attribute float aSize;
+          attribute float aPhase;
+          attribute float aSpeed;
+          uniform float uTime;
+          uniform float uPixelRatio;
+          varying vec3 vColor;
+          varying float vTwinkle;
+          varying float vSize;
+
+          void main() {
+            vColor = aColor;
+            // 2つの波を合成して自然なシンチレーション（瞬き）を演出
+            float w1 = sin(uTime * aSpeed + aPhase);
+            float w2 = sin(uTime * (aSpeed * 1.73) + aPhase * 2.1);
+            float twinkle = 0.68 + 0.22 * w1 + 0.10 * w2;
+            vTwinkle = clamp(twinkle, 0.35, 1.15);
+            vSize = aSize;
+
+            vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+            gl_PointSize = aSize * uPixelRatio * (0.88 + 0.2 * vTwinkle) * (150.0 / max(1.0, -mvPosition.z));
+            gl_PointSize = clamp(gl_PointSize, 1.2, 42.0);
+            gl_Position = projectionMatrix * mvPosition;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          varying vec3 vColor;
+          varying float vTwinkle;
+          varying float vSize;
+
+          void main() {
+            vec2 uv = gl_PointCoord - 0.5;
+            float dist = length(uv);
+            if (dist > 0.5) discard;
+
+            // 中心の鋭い核 + 柔らかいハロー
+            float core = exp(-dist * dist * 46.0);
+            float halo = pow(max(0.0001, 1.0 - dist * 2.0), 2.8) * 0.65;
+
+            // 明るい星だけ微かな十字光芒を追加
+            float spikeMask = smoothstep(5.5, 11.0, vSize);
+            float crossSpike = (exp(-abs(uv.x) * 28.0) * exp(-abs(uv.y) * 5.0)
+                              + exp(-abs(uv.y) * 28.0) * exp(-abs(uv.x) * 5.0)) * 0.42 * spikeMask;
+
+            float intensity = (core + halo + crossSpike) * vTwinkle;
+            vec3 finalColor = mix(vColor, vec3(1.0), core * 0.65);
+            gl_FragColor = vec4(finalColor * intensity, clamp(intensity, 0.0, 1.0));
+          }
+        `,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      });
+
+      const points = new THREE.Points(geometry, material);
+      skyRoot.add(points);
+    }
+
+    // =========================================================================
+    // 2. 淡く帯状に広がる天の川（銀河）の星雲と微光星群
+    // =========================================================================
+    function createMilkyWay() {
+      const milkyWayGroup = new THREE.Group();
+
+      // 銀河北極 (RA ≈ 12.86h, Dec ≈ +27.13°) の法線ベクトルから銀河面の基底を作る
+      const galacticNorth = celestialToVector3(12.86, 27.13, 1).normalize();
+      const galacticCenter = celestialToVector3(17.76, -29.0, 1).normalize();
+      // 銀河面上の直交基底 (uAxis, vAxis)
+      const uAxis = galacticCenter.clone()
+        .addScaledVector(galacticNorth, -galacticCenter.dot(galacticNorth))
+        .normalize();
+      const vAxis = new THREE.Vector3().crossVectors(galacticNorth, uAxis).normalize();
+
+      // ガウス分布の近似（Box-Muller法）
+      const randGauss = () => {
+        const u1 = Math.max(1e-6, rand());
+        const u2 = rand();
+        return Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
+      };
+
+      // --- Layer A: 星雲の淡い光の帯（大きなソフトクラウドパーティクル） ---
+      const cloudCount = 820;
+      const cloudPos = new Float32Array(cloudCount * 3);
+      const cloudCol = new Float32Array(cloudCount * 3);
+      const cloudSize = new Float32Array(cloudCount);
+      const cloudAlpha = new Float32Array(cloudCount);
+
+      const colBlue = new THREE.Color('#5a86e8');
+      const colCyan = new THREE.Color('#6db4e8');
+      const colViolet = new THREE.Color('#7f68c8');
+      const colCoreWarm = new THREE.Color('#b89fd4');
+
+      for (let i = 0; i < cloudCount; i++) {
+        const lon = rand() * Math.PI * 2;
+        // 銀河中心 (lon≈0) に近づくほどやや厚く明るい
+        const centerProximity = Math.pow(0.5 + 0.5 * Math.cos(lon), 1.8);
+        const latSpread = (0.09 + 0.08 * centerProximity);
+        const lat = randGauss() * latSpread;
+
+        // 暗黒帯（グレートリフト）の雰囲気を出すため中心付近にわずかな揺らぎ
+        const wobble = Math.sin(lon * 3.0) * 0.03 + Math.cos(lon * 5.0) * 0.015;
+        const b = lat + wobble;
+        const cosB = Math.cos(b);
+        const radius = 148 + rand() * 8;
+
+        const dir = new THREE.Vector3()
+          .addScaledVector(uAxis, cosB * Math.cos(lon))
+          .addScaledVector(vAxis, cosB * Math.sin(lon))
+          .addScaledVector(galacticNorth, Math.sin(b))
+          .normalize()
+          .multiplyScalar(radius);
+
+        cloudPos[i * 3] = dir.x;
+        cloudPos[i * 3 + 1] = dir.y;
+        cloudPos[i * 3 + 2] = dir.z;
+
+        const c = new THREE.Color().copy(colBlue);
+        const mixType = rand();
+        if (mixType < 0.35) c.lerp(colCyan, 0.55);
+        else if (mixType < 0.72) c.lerp(colViolet, 0.5);
+        else c.lerp(colCoreWarm, 0.45 * centerProximity + 0.15);
+
+        cloudCol[i * 3] = c.r;
+        cloudCol[i * 3 + 1] = c.g;
+        cloudCol[i * 3 + 2] = c.b;
+
+        cloudSize[i] = 26 + rand() * 44 + centerProximity * 18;
+        const latFade = Math.exp(-(lat * lat) / (2 * latSpread * latSpread));
+        cloudAlpha[i] = (0.022 + 0.034 * centerProximity) * (0.45 + 0.55 * latFade);
+      }
+
+      const cloudGeo = new THREE.BufferGeometry();
+      cloudGeo.setAttribute('position', new THREE.BufferAttribute(cloudPos, 3));
+      cloudGeo.setAttribute('aColor', new THREE.BufferAttribute(cloudCol, 3));
+      cloudGeo.setAttribute('aSize', new THREE.BufferAttribute(cloudSize, 1));
+      cloudGeo.setAttribute('aAlpha', new THREE.BufferAttribute(cloudAlpha, 1));
+
+      const cloudMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uPixelRatio: starUniforms.uPixelRatio
+        },
+        vertexShader: /* glsl */ `
+          attribute vec3 aColor;
+          attribute float aSize;
+          attribute float aAlpha;
+          uniform float uPixelRatio;
+          varying vec3 vColor;
+          varying float vAlpha;
+
+          void main() {
+            vColor = aColor;
+            vAlpha = aAlpha;
+            vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+            gl_PointSize = aSize * uPixelRatio * (180.0 / max(1.0, -mvPosition.z));
+            gl_PointSize = clamp(gl_PointSize, 6.0, 150.0);
+            gl_Position = projectionMatrix * mvPosition;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          varying vec3 vColor;
+          varying float vAlpha;
+
+          void main() {
+            vec2 uv = gl_PointCoord - 0.5;
+            float r = length(uv) * 2.0;
+            if (r > 1.0) discard;
+            // 雲のように極めて滑らかに減衰させる
+            float soft = pow(max(0.0001, 1.0 - r * r), 2.6);
+            gl_FragColor = vec4(vColor, soft * vAlpha);
+          }
+        `,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      });
+
+      milkyWayGroup.add(new THREE.Points(cloudGeo, cloudMat));
+
+      // --- Layer B: 天の川に沿って密集する微細星群（約3,400個） ---
+      const dustCount = 3400;
+      const dustPos = new Float32Array(dustCount * 3);
+      const dustCol = new Float32Array(dustCount * 3);
+      const dustSize = new Float32Array(dustCount);
+      const dustPhase = new Float32Array(dustCount);
+      const dustSpeed = new Float32Array(dustCount);
+
+      for (let i = 0; i < dustCount; i++) {
+        const lon = rand() * Math.PI * 2;
+        const centerProximity = Math.pow(0.5 + 0.5 * Math.cos(lon), 1.6);
+        const lat = randGauss() * (0.085 + 0.065 * centerProximity);
+        const cosB = Math.cos(lat);
+        const radius = 140 + rand() * 14;
+
+        const dir = new THREE.Vector3()
+          .addScaledVector(uAxis, cosB * Math.cos(lon))
+          .addScaledVector(vAxis, cosB * Math.sin(lon))
+          .addScaledVector(galacticNorth, Math.sin(lat))
+          .normalize()
+          .multiplyScalar(radius);
+
+        dustPos[i * 3] = dir.x;
+        dustPos[i * 3 + 1] = dir.y;
+        dustPos[i * 3 + 2] = dir.z;
+
+        const tint = rand();
+        const c = tint < 0.45
+          ? new THREE.Color('#c2dcff')
+          : tint < 0.8
+            ? new THREE.Color('#e6edff')
+            : new THREE.Color('#ffe8d2');
+        const b = 0.42 + rand() * 0.48;
+        dustCol[i * 3] = c.r * b;
+        dustCol[i * 3 + 1] = c.g * b;
+        dustCol[i * 3 + 2] = c.b * b;
+
+        dustSize[i] = 1.1 + Math.pow(rand(), 3.2) * 3.8;
+        dustPhase[i] = rand() * Math.PI * 2;
+        dustSpeed[i] = 0.6 + rand() * 2.0;
+      }
+
+      const dustGeo = new THREE.BufferGeometry();
+      dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+      dustGeo.setAttribute('aColor', new THREE.BufferAttribute(dustCol, 3));
+      dustGeo.setAttribute('aSize', new THREE.BufferAttribute(dustSize, 1));
+      dustGeo.setAttribute('aPhase', new THREE.BufferAttribute(dustPhase, 1));
+      dustGeo.setAttribute('aSpeed', new THREE.BufferAttribute(dustSpeed, 1));
+
+      const dustMat = new THREE.ShaderMaterial({
+        uniforms: starUniforms,
+        vertexShader: /* glsl */ `
+          attribute vec3 aColor;
+          attribute float aSize;
+          attribute float aPhase;
+          attribute float aSpeed;
+          uniform float uTime;
+          uniform float uPixelRatio;
+          varying vec3 vColor;
+          varying float vAlpha;
+
+          void main() {
+            vColor = aColor;
+            vAlpha = 0.55 + 0.25 * sin(uTime * aSpeed + aPhase);
+            vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+            gl_PointSize = aSize * uPixelRatio * (150.0 / max(1.0, -mvPosition.z));
+            gl_PointSize = clamp(gl_PointSize, 1.0, 12.0);
+            gl_Position = projectionMatrix * mvPosition;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          varying vec3 vColor;
+          varying float vAlpha;
+
+          void main() {
+            float d = length(gl_PointCoord - 0.5) * 2.0;
+            if (d > 1.0) discard;
+            float glow = pow(max(0.0001, 1.0 - d), 2.2);
+            gl_FragColor = vec4(vColor, glow * vAlpha);
+          }
+        `,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      });
+
+      milkyWayGroup.add(new THREE.Points(dustGeo, dustMat));
+      skyRoot.add(milkyWayGroup);
+    }
+
+    // =========================================================================
+    // 3. 実際の星座データ（赤経・赤緯）と星座線・主星・ラベル
+    // =========================================================================
+    const CONSTELLATIONS = [
+      {
+        name: 'オリオン座',
+        en: 'ORION',
+        stars: [
+          { ra: 5.92, dec: 7.41, mag: 0.45, color: '#ffae78' },  // 0: ベテルギウス
+          { ra: 5.42, dec: 6.35, mag: 1.64, color: '#bcd8ff' },  // 1: ベラトリックス
+          { ra: 5.68, dec: -1.94, mag: 1.74, color: '#c4deff' }, // 2: アルニタク
+          { ra: 5.60, dec: -1.20, mag: 1.69, color: '#c4deff' }, // 3: アルニラム
+          { ra: 5.53, dec: -0.30, mag: 2.25, color: '#c4deff' }, // 4: ミンタカ
+          { ra: 5.80, dec: -9.67, mag: 2.07, color: '#cbe2ff' }, // 5: サイフ
+          { ra: 5.24, dec: -8.20, mag: 0.18, color: '#a8ceff' }, // 6: リゲル
+          { ra: 5.59, dec: 9.93, mag: 3.39, color: '#dcecff' },  // 7: メイサ
+          { ra: 4.83, dec: 6.96, mag: 3.19, color: '#ffe8cc' },  // 8: タビト（盾上）
+          { ra: 4.85, dec: 2.44, mag: 3.70, color: '#dcecff' }   // 9: 盾下
+        ],
+        lines: [
+          [7, 0], [7, 1], [0, 1],
+          [0, 2], [1, 4],
+          [2, 3], [3, 4],
+          [2, 5], [4, 6], [5, 6],
+          [1, 8], [8, 9]
+        ]
+      },
+      {
+        name: '北斗七星（おおぐま座）',
+        en: 'BIG DIPPER',
+        stars: [
+          { ra: 11.06, dec: 61.75, mag: 1.81, color: '#ffd9a8' }, // 0: ドゥーベ
+          { ra: 11.03, dec: 56.38, mag: 2.34, color: '#e6f0ff' }, // 1: メラク
+          { ra: 11.90, dec: 53.69, mag: 2.41, color: '#e6f0ff' }, // 2: フェクダ
+          { ra: 12.26, dec: 57.03, mag: 3.32, color: '#e6f0ff' }, // 3: メグレズ
+          { ra: 12.90, dec: 55.96, mag: 1.76, color: '#eaf2ff' }, // 4: アリオト
+          { ra: 13.40, dec: 54.93, mag: 2.23, color: '#e6f0ff' }, // 5: ミザール
+          { ra: 13.79, dec: 49.31, mag: 1.85, color: '#b4d4ff' }  // 6: アルカイド
+        ],
+        lines: [
+          [0, 1], [1, 2], [2, 3], [3, 0],
+          [3, 4], [4, 5], [5, 6]
+        ]
+      },
+      {
+        name: 'カシオペア座',
+        en: 'CASSIOPEIA',
+        stars: [
+          { ra: 0.15, dec: 59.15, mag: 2.28, color: '#fff3da' }, // 0: カフ
+          { ra: 0.68, dec: 56.54, mag: 2.24, color: '#ffd39c' }, // 1: シェダル
+          { ra: 0.95, dec: 60.72, mag: 2.15, color: '#bcd8ff' }, // 2: ツィー
+          { ra: 1.43, dec: 60.24, mag: 2.66, color: '#e6f0ff' }, // 3: ルクバー
+          { ra: 1.91, dec: 63.67, mag: 3.35, color: '#c4ddff' }  // 4: セギン
+        ],
+        lines: [[0, 1], [1, 2], [2, 3], [3, 4]]
+      },
+      {
+        name: 'こぐま座（北極星）',
+        en: 'URSA MINOR',
+        stars: [
+          { ra: 2.53, dec: 89.26, mag: 1.97, color: '#fff6de' },  // 0: ポラリス
+          { ra: 17.54, dec: 86.59, mag: 4.35, color: '#e4eeff' }, // 1: イルドゥン
+          { ra: 16.77, dec: 82.04, mag: 4.21, color: '#ffd9a8' }, // 2: ε星
+          { ra: 15.73, dec: 77.79, mag: 4.32, color: '#e8f1ff' }, // 3: ζ星
+          { ra: 14.85, dec: 74.16, mag: 2.07, color: '#ffcc94' }, // 4: コカブ
+          { ra: 15.35, dec: 71.83, mag: 3.00, color: '#e8f1ff' }, // 5: フェルカド
+          { ra: 16.29, dec: 75.76, mag: 4.95, color: '#fff0d6' }  // 6: η星
+        ],
+        lines: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 3]]
+      },
+      {
+        name: 'おおいぬ座',
+        en: 'CANIS MAJOR',
+        stars: [
+          { ra: 6.75, dec: -16.72, mag: -1.46, color: '#c6e2ff' }, // 0: シリウス
+          { ra: 6.38, dec: -17.96, mag: 1.98, color: '#bcd8ff' },  // 1: ミルザム
+          { ra: 7.05, dec: -15.63, mag: 4.12, color: '#e2eeff' },  // 2: ムリフェン
+          { ra: 7.14, dec: -26.39, mag: 1.83, color: '#fff2d6' },  // 3: ウェズン
+          { ra: 6.98, dec: -28.97, mag: 1.50, color: '#b8d6ff' },  // 4: アダラ
+          { ra: 7.40, dec: -29.30, mag: 2.45, color: '#bcd8ff' }   // 5: アルドラ
+        ],
+        lines: [[1, 0], [0, 2], [0, 3], [3, 4], [3, 5]]
+      },
+      {
+        name: 'おうし座',
+        en: 'TAURUS',
+        stars: [
+          { ra: 4.60, dec: 16.51, mag: 0.87, color: '#ffb97c' }, // 0: アルデバラン
+          { ra: 4.48, dec: 15.87, mag: 3.40, color: '#ffe5c4' }, // 1: θ星
+          { ra: 4.33, dec: 15.63, mag: 3.65, color: '#ffe5c4' }, // 2: γ星
+          { ra: 4.38, dec: 17.54, mag: 3.77, color: '#ffe5c4' }, // 3: δ星
+          { ra: 4.48, dec: 19.18, mag: 3.53, color: '#ffd9a8' }, // 4: ε星
+          { ra: 5.44, dec: 28.61, mag: 1.65, color: '#bcd8ff' }, // 5: エルナト
+          { ra: 5.63, dec: 21.14, mag: 2.97, color: '#bcd8ff' }, // 6: ζ星
+          { ra: 3.79, dec: 24.11, mag: 2.85, color: '#b4d6ff' }  // 7: アルキオネ（すばる）
+        ],
+        lines: [[6, 0], [0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [4, 7]]
+      },
+      {
+        name: 'ふたご座',
+        en: 'GEMINI',
+        stars: [
+          { ra: 7.58, dec: 31.89, mag: 1.58, color: '#dcecff' }, // 0: カストル
+          { ra: 7.76, dec: 28.03, mag: 1.16, color: '#ffd39c' }, // 1: ポルックス
+          { ra: 6.63, dec: 16.40, mag: 1.93, color: '#e6f0ff' }, // 2: アルヘナ
+          { ra: 7.07, dec: 20.57, mag: 3.79, color: '#fff3da' }, // 3: メクブダ
+          { ra: 6.73, dec: 25.13, mag: 3.06, color: '#ffe3be' }, // 4: メブスタ
+          { ra: 6.38, dec: 22.51, mag: 2.87, color: '#ffbe8a' }, // 5: テヤト
+          { ra: 7.34, dec: 21.98, mag: 3.50, color: '#fff3da' }  // 6: ワサト
+        ],
+        lines: [[0, 1], [0, 4], [4, 5], [1, 6], [6, 3], [3, 2]]
+      },
+      {
+        name: 'はくちょう座',
+        en: 'CYGNUS',
+        stars: [
+          { ra: 20.69, dec: 45.28, mag: 1.25, color: '#e2f0ff' }, // 0: デネブ
+          { ra: 20.37, dec: 40.26, mag: 2.23, color: '#fff4dc' }, // 1: サドル
+          { ra: 19.51, dec: 27.96, mag: 3.05, color: '#ffd59c' }, // 2: アルビレオ
+          { ra: 20.77, dec: 33.97, mag: 2.48, color: '#ffdcb0' }, // 3: ギェナー
+          { ra: 19.75, dec: 45.13, mag: 2.86, color: '#dcecff' }  // 4: ファワリス
+        ],
+        lines: [[0, 1], [1, 2], [4, 1], [1, 3]]
+      },
+      {
+        name: 'こと座',
+        en: 'LYRA',
+        stars: [
+          { ra: 18.62, dec: 38.78, mag: 0.03, color: '#bfe0ff' }, // 0: ベガ
+          { ra: 18.74, dec: 37.60, mag: 4.36, color: '#e8f1ff' }, // 1: ζ星
+          { ra: 18.83, dec: 33.36, mag: 3.52, color: '#cbe2ff' }, // 2: シェリアク
+          { ra: 18.98, dec: 32.69, mag: 3.25, color: '#d8e8ff' }, // 3: スラファト
+          { ra: 18.91, dec: 36.90, mag: 4.22, color: '#ffcf9e' }  // 4: δ星
+        ],
+        lines: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 1]]
+      },
+      {
+        name: 'わし座',
+        en: 'AQUILA',
+        stars: [
+          { ra: 19.85, dec: 8.87, mag: 0.76, color: '#e4f1ff' },  // 0: アルタイル
+          { ra: 19.77, dec: 10.61, mag: 2.72, color: '#ffd39c' }, // 1: タラゼド
+          { ra: 19.92, dec: 6.41, mag: 3.71, color: '#ffe5c2' },  // 2: アルシャイン
+          { ra: 19.09, dec: 13.86, mag: 2.99, color: '#dcecff' }, // 3: ゼータ
+          { ra: 19.42, dec: 3.11, mag: 3.36, color: '#fff3da' },  // 4: デルタ
+          { ra: 19.10, dec: -4.88, mag: 3.43, color: '#dcecff' }  // 5: ラムダ
+        ],
+        lines: [[1, 0], [0, 2], [3, 1], [1, 4], [4, 5]]
+      },
+      {
+        name: 'さそり座',
+        en: 'SCORPIUS',
+        stars: [
+          { ra: 16.01, dec: -19.81, mag: 2.56, color: '#bcd8ff' }, // 0: グラフィアス
+          { ra: 16.00, dec: -22.62, mag: 2.29, color: '#bcd8ff' }, // 1: ジュバ
+          { ra: 15.98, dec: -26.11, mag: 2.89, color: '#bcd8ff' }, // 2: π星
+          { ra: 16.49, dec: -26.43, mag: 1.06, color: '#ff9668' }, // 3: アンタレス
+          { ra: 16.60, dec: -28.22, mag: 2.82, color: '#c4deff' }, // 4: τ星
+          { ra: 16.84, dec: -34.29, mag: 2.29, color: '#ffd49d' }, // 5: ε星
+          { ra: 16.90, dec: -38.05, mag: 3.00, color: '#c4deff' }, // 6: μ星
+          { ra: 17.20, dec: -43.24, mag: 3.32, color: '#fff2d8' }, // 7: η星
+          { ra: 17.62, dec: -42.99, mag: 1.86, color: '#fff0d0' }, // 8: サルガス
+          { ra: 17.71, dec: -39.03, mag: 2.41, color: '#c4deff' }, // 9: κ星
+          { ra: 17.56, dec: -37.10, mag: 1.62, color: '#bcd8ff' }  // 10: シャウラ
+        ],
+        lines: [[0, 1], [1, 2], [1, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 8], [8, 9], [9, 10]]
+      },
+      {
+        name: 'しし座',
+        en: 'LEO',
+        stars: [
+          { ra: 10.14, dec: 11.97, mag: 1.36, color: '#c4dfff' }, // 0: レグルス
+          { ra: 10.12, dec: 16.76, mag: 3.52, color: '#e6f0ff' }, // 1: η星
+          { ra: 10.33, dec: 19.84, mag: 2.01, color: '#ffd69e' }, // 2: アルギエバ
+          { ra: 10.28, dec: 23.42, mag: 3.44, color: '#fff3da' }, // 3: アダフェラ
+          { ra: 9.88, dec: 26.01, mag: 3.88, color: '#ffd9a8' },  // 4: μ星
+          { ra: 9.76, dec: 23.77, mag: 2.97, color: '#ffe3ba' },  // 5: ε星
+          { ra: 11.24, dec: 20.52, mag: 2.56, color: '#e8f1ff' }, // 6: ゾスマ
+          { ra: 11.24, dec: 15.43, mag: 3.34, color: '#e8f1ff' }, // 7: シェルタン
+          { ra: 11.82, dec: 14.57, mag: 2.14, color: '#e2eeff' }  // 8: デネボラ
+        ],
+        lines: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [2, 6], [6, 8], [8, 7], [7, 0], [6, 7]]
+      },
+      {
+        name: 'ペガスス座',
+        en: 'PEGASUS',
+        stars: [
+          { ra: 23.08, dec: 15.21, mag: 2.49, color: '#dcecff' }, // 0: マルカブ
+          { ra: 23.06, dec: 28.08, mag: 2.44, color: '#ffbd8a' }, // 1: シェアト
+          { ra: 0.22, dec: 15.18, mag: 2.83, color: '#c4deff' },  // 2: アルゲニブ
+          { ra: 0.14, dec: 29.09, mag: 2.07, color: '#cbe2ff' },  // 3: アルフェラッツ
+          { ra: 21.74, dec: 9.88, mag: 2.38, color: '#ffca8c' }   // 4: エニフ
+        ],
+        lines: [[0, 1], [1, 3], [3, 2], [2, 0], [0, 4]]
+      },
+      {
+        name: 'みなみじゅうじ座',
+        en: 'CRUX',
+        stars: [
+          { ra: 12.44, dec: -63.10, mag: 0.77, color: '#b4d6ff' }, // 0: アクルックス
+          { ra: 12.52, dec: -57.11, mag: 1.59, color: '#ffb07c' }, // 1: ガクルックス
+          { ra: 12.80, dec: -59.69, mag: 1.25, color: '#b8d8ff' }, // 2: ミモザ
+          { ra: 12.25, dec: -58.75, mag: 2.79, color: '#c0dcff' }  // 3: イマイ
+        ],
+        lines: [[0, 1], [2, 3]]
+      }
+    ];
+
+    const constellationLineGroup = new THREE.Group();
+    const constellationStarGroup = new THREE.Group();
+    const constellationLineMaterials = [];
+    const constellationLabelSprites = [];
+
+    function createTextLabelSprite(jpText, enText, accentColor = '#a8d8ff', scaleW = 19) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 512;
+      canvas.height = 144;
+      const ctx = canvas.getContext('2d');
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      // 日本語名（淡く発光）
+      ctx.font = '600 40px -apple-system, BlinkMacSystemFont, "Hiragino Kaku Gothic ProN", "Yu Gothic UI", sans-serif';
+      ctx.shadowColor = 'rgba(78, 168, 255, 0.9)';
+      ctx.shadowBlur = 16;
+      ctx.fillStyle = '#edf6ff';
+      ctx.fillText(jpText, canvas.width / 2, 54);
+
+      // 英名サブタイトル
+      if (enText) {
+        ctx.font = '500 21px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.shadowColor = 'rgba(78, 168, 255, 0.6)';
+        ctx.shadowBlur = 10;
+        ctx.fillStyle = accentColor;
+        ctx.fillText(enText, canvas.width / 2, 102);
+      }
+
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.needsUpdate = true;
+
+      const mat = new THREE.SpriteMaterial({
+        map: texture,
+        transparent: true,
+        opacity: 0.88,
+        depthWrite: false,
+        depthTest: true
+      });
+
+      const sprite = new THREE.Sprite(mat);
+      const aspect = canvas.height / canvas.width;
+      sprite.scale.set(scaleW, scaleW * aspect, 1);
+      return sprite;
+    }
+
+    function createConstellations() {
+      const R = 106;
+      const linePositions = [];
+
+      const starPositions = [];
+      const starColors = [];
+      const starSizes = [];
+      const starPhases = [];
+      const starSpeeds = [];
+
+      for (const c of CONSTELLATIONS) {
+        const pts = c.stars.map((s) => celestialToVector3(s.ra, s.dec, R));
+
+        // 星座線（細い光線）
+        for (const [a, b] of c.lines) {
+          const pa = pts[a];
+          const pb = pts[b];
+          linePositions.push(pa.x, pa.y, pa.z, pb.x, pb.y, pb.z);
+        }
+
+        // 星座を構成する主要恒星（実際の等級・色に基づいて際立たせる）
+        c.stars.forEach((s, idx) => {
+          const p = pts[idx];
+          starPositions.push(p.x, p.y, p.z);
+          const col = new THREE.Color(s.color);
+          starColors.push(col.r, col.g, col.b);
+          // 等級が低い（明るい）ほど大きく
+          const size = THREE.MathUtils.clamp(13.5 - s.mag * 2.1, 5.2, 17.5);
+          starSizes.push(size);
+          starPhases.push(rand() * Math.PI * 2);
+          starSpeeds.push(1.2 + rand() * 1.6);
+        });
+
+        // 重心位置に星座名ラベルを配置
+        const centroid = new THREE.Vector3();
+        pts.forEach((p) => centroid.add(p));
+        centroid.divideScalar(pts.length).normalize().multiplyScalar(R - 4);
+        const label = createTextLabelSprite(c.name, c.en, 'rgba(155, 212, 255, 0.82)', 21);
+        label.position.copy(centroid);
+        label.userData.baseOpacity = 0.88;
+        constellationLineGroup.add(label);
+        constellationLabelSprites.push(label);
+      }
+
+      // 星座線メッシュ（繊細なシアン光の二重ライン感）
+      const lineGeo = new THREE.BufferGeometry();
+      lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(linePositions, 3));
+
+      const lineMat = new THREE.LineBasicMaterial({
+        color: 0x7ac8ff,
+        transparent: true,
+        opacity: 0.44,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      });
+      lineMat.userData.baseOpacity = 0.44;
+      constellationLineMaterials.push(lineMat);
+
+      const lineSegments = new THREE.LineSegments(lineGeo, lineMat);
+      constellationLineGroup.add(lineSegments);
+
+      // 星座の主星パーティクル（常時表示：星座線をOFFにしてもリアルな星座の星々は輝く）
+      const sGeo = new THREE.BufferGeometry();
+      sGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPositions, 3));
+      sGeo.setAttribute('aColor', new THREE.Float32BufferAttribute(starColors, 3));
+      sGeo.setAttribute('aSize', new THREE.Float32BufferAttribute(starSizes, 1));
+      sGeo.setAttribute('aPhase', new THREE.Float32BufferAttribute(starPhases, 1));
+      sGeo.setAttribute('aSpeed', new THREE.Float32BufferAttribute(starSpeeds, 1));
+
+      const sMat = new THREE.ShaderMaterial({
+        uniforms: starUniforms,
+        vertexShader: /* glsl */ `
+          attribute vec3 aColor;
+          attribute float aSize;
+          attribute float aPhase;
+          attribute float aSpeed;
+          uniform float uTime;
+          uniform float uPixelRatio;
+          varying vec3 vColor;
+          varying float vTwinkle;
+
+          void main() {
+            vColor = aColor;
+            vTwinkle = 0.82 + 0.18 * sin(uTime * aSpeed + aPhase);
+            vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+            gl_PointSize = aSize * uPixelRatio * (160.0 / max(1.0, -mvPosition.z));
+            gl_PointSize = clamp(gl_PointSize, 4.0, 48.0);
+            gl_Position = projectionMatrix * mvPosition;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          varying vec3 vColor;
+          varying float vTwinkle;
+
+          void main() {
+            vec2 uv = gl_PointCoord - 0.5;
+            float d = length(uv);
+            if (d > 0.5) discard;
+
+            float core = exp(-d * d * 55.0);
+            float halo = pow(max(0.0001, 1.0 - d * 2.0), 2.5) * 0.72;
+            float spike = (exp(-abs(uv.x) * 32.0) * exp(-abs(uv.y) * 4.5)
+                         + exp(-abs(uv.y) * 32.0) * exp(-abs(uv.x) * 4.5)) * 0.55;
+            float alpha = (core + halo + spike) * vTwinkle;
+            vec3 col = mix(vColor, vec3(1.0), core * 0.72);
+            gl_FragColor = vec4(col * alpha, clamp(alpha, 0.0, 1.0));
+          }
+        `,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      });
+
+      constellationStarGroup.add(new THREE.Points(sGeo, sMat));
+      skyRoot.add(constellationStarGroup);
+      skyRoot.add(constellationLineGroup);
+    }
+
+    // =========================================================================
+    // 4. ゆっくり自転する月と土星（すべてプロシージャル生成）
+    // =========================================================================
+    function createGlowTexture(colorHex) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 256;
+      const ctx = canvas.getContext('2d');
+      const col = new THREE.Color(colorHex);
+      const r = Math.round(col.r * 255);
+      const g = Math.round(col.g * 255);
+      const b = Math.round(col.b * 255);
+
+      const grad = ctx.createRadialGradient(128, 128, 10, 128, 128, 128);
+      grad.addColorStop(0.0, `rgba(${r},${g},${b},0.85)`);
+      grad.addColorStop(0.32, `rgba(${r},${g},${b},0.34)`);
+      grad.addColorStop(0.7, `rgba(${r},${g},${b},0.08)`);
+      grad.addColorStop(1.0, `rgba(${r},${g},${b},0.0)`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 256, 256);
+
+      return new THREE.CanvasTexture(canvas);
+    }
+
+    function createGlowSprite(colorHex, size = 16, opacity = 0.45) {
+      const tex = createGlowTexture(colorHex);
+      const mat = new THREE.SpriteMaterial({
+        map: tex,
+        transparent: true,
+        opacity,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.scale.set(size, size, 1);
+      return sprite;
+    }
+
+    let moonMesh = null;
+    let saturnBodyMesh = null;
+    let saturnGroup = null;
+
+    function createMoon() {
+      const w = 1024;
+      const h = 512;
+      const colorCanvas = document.createElement('canvas');
+      colorCanvas.width = w;
+      colorCanvas.height = h;
+      const ctx = colorCanvas.getContext('2d');
+
+      const bumpCanvas = document.createElement('canvas');
+      bumpCanvas.width = w;
+      bumpCanvas.height = h;
+      const bctx = bumpCanvas.getContext('2d');
+
+      // ベースの月面レゴリス色
+      ctx.fillStyle = '#d4d0c5';
+      ctx.fillRect(0, 0, w, h);
+      bctx.fillStyle = '#808080';
+      bctx.fillRect(0, 0, w, h);
+
+      // 広域の「海」（暗い玄武岩エリア）
+      const rng = createRng(9911);
+      for (let i = 0; i < 48; i++) {
+        const x = rng() * w;
+        const y = (0.14 + rng() * 0.72) * h;
+        const rx = 28 + rng() * 95;
+        const ry = 20 + rng() * 68;
+        const grad = ctx.createRadialGradient(x, y, rx * 0.1, x, y, rx);
+        const shade = Math.floor(115 + rng() * 38);
+        grad.addColorStop(0, `rgba(${shade}, ${shade - 2}, ${shade - 6}, 0.42)`);
+        grad.addColorStop(0.65, `rgba(${shade + 18}, ${shade + 16}, ${shade + 12}, 0.2)`);
+        grad.addColorStop(1, 'rgba(180, 178, 170, 0)');
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(1, ry / rx);
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(0, 0, rx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // 大小のクレーター（カラー＋バンプ）
+      for (let i = 0; i < 240; i++) {
+        const x = rng() * w;
+        const y = (0.06 + rng() * 0.88) * h;
+        const r = 2.5 + Math.pow(rng(), 2.8) * 32;
+
+        // クレーターリム（明るい縁）
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(128, 125, 118, ${0.14 + rng() * 0.18})`;
+        ctx.fill();
+        ctx.lineWidth = Math.max(1, r * 0.13);
+        ctx.strokeStyle = `rgba(242, 238, 228, ${0.22 + rng() * 0.2})`;
+        ctx.stroke();
+
+        // バンプマップ（窪みと縁の盛り上がり）
+        const bg = bctx.createRadialGradient(x, y, r * 0.15, x, y, r * 1.15);
+        bg.addColorStop(0, 'rgba(65, 65, 65, 0.55)');
+        bg.addColorStop(0.76, 'rgba(105, 105, 105, 0.35)');
+        bg.addColorStop(0.92, 'rgba(215, 215, 215, 0.45)');
+        bg.addColorStop(1, 'rgba(128, 128, 128, 0)');
+        bctx.fillStyle = bg;
+        bctx.beginPath();
+        bctx.arc(x, y, r * 1.15, 0, Math.PI * 2);
+        bctx.fill();
+      }
+
+      // 細かな表面グレイン
+      for (let i = 0; i < 2200; i++) {
+        const x = rng() * w;
+        const y = rng() * h;
+        const v = rng() > 0.5 ? 245 : 135;
+        ctx.fillStyle = `rgba(${v},${v},${v},0.08)`;
+        ctx.fillRect(x, y, 2, 2);
+      }
+
+      const colorTex = new THREE.CanvasTexture(colorCanvas);
+      colorTex.colorSpace = THREE.SRGBColorSpace;
+      const bumpTex = new THREE.CanvasTexture(bumpCanvas);
+
+      const moonGroup = new THREE.Group();
+      // オリオン座の上側、見上げやすい位置に配置
+      moonGroup.position.copy(celestialToVector3(3.6, 29.0, 74));
+
+      const geo = new THREE.SphereGeometry(4.4, 64, 64);
+      const mat = new THREE.MeshStandardMaterial({
+        map: colorTex,
+        bumpMap: bumpTex,
+        bumpScale: 0.18,
+        roughness: 0.92,
+        metalness: 0.02,
+        emissive: new THREE.Color('#2a2d3a'),
+        emissiveIntensity: 0.42
+      });
+
+      moonMesh = new THREE.Mesh(geo, mat);
+      moonGroup.add(moonMesh);
+
+      // 月の柔らかなハロー
+      moonGroup.add(createGlowSprite('#d8e6ff', 17.5, 0.34));
+
+      // 天体ラベル
+      const label = createTextLabelSprite('月', 'MOON', 'rgba(225, 236, 255, 0.85)', 12);
+      label.position.set(0, -6.2, 0);
+      moonGroup.add(label);
+
+      skyRoot.add(moonGroup);
+    }
+
+    function createSaturn() {
+      // 土星本体の縞模様テクスチャをプロシージャル生成
+      const w = 512;
+      const h = 512;
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0.00, '#8d836b'); // 北極の落ち着いた暗帯
+      grad.addColorStop(0.10, '#c6b48b');
+      grad.addColorStop(0.20, '#dfcb9f');
+      grad.addColorStop(0.28, '#c9af82');
+      grad.addColorStop(0.38, '#eadbb5');
+      grad.addColorStop(0.46, '#f3e7c8'); // 赤道帯の明るいクリーム色
+      grad.addColorStop(0.54, '#e6d3a5');
+      grad.addColorStop(0.64, '#d1b584');
+      grad.addColorStop(0.74, '#e3cfa4');
+      grad.addColorStop(0.86, '#bda87f');
+      grad.addColorStop(1.00, '#827964'); // 南極
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      // 細かな大気の乱流・細い帯を重ねる
+      const rng = createRng(7733);
+      for (let i = 0; i < 65; i++) {
+        const y = rng() * h;
+        const bandH = 1.5 + rng() * 5.5;
+        const bright = rng() > 0.5;
+        ctx.fillStyle = bright
+          ? `rgba(255, 248, 224, ${0.06 + rng() * 0.12})`
+          : `rgba(120, 96, 62, ${0.06 + rng() * 0.12})`;
+        ctx.fillRect(0, y, w, bandH);
+      }
+
+      const bodyTex = new THREE.CanvasTexture(canvas);
+      bodyTex.colorSpace = THREE.SRGBColorSpace;
+
+      saturnGroup = new THREE.Group();
+      // オリオン座とおうし座の近く、少し右上の見やすい位置に配置
+      saturnGroup.position.copy(celestialToVector3(7.1, 14.5, 72));
+
+      // 土星本体とリングを軸傾斜 (26.7°) でまとめる傾きグループ
+      const tiltGroup = new THREE.Group();
+      tiltGroup.rotation.z = THREE.MathUtils.degToRad(26.7);
+      tiltGroup.rotation.x = THREE.MathUtils.degToRad(18.0);
+      saturnGroup.add(tiltGroup);
+
+      const bodyGeo = new THREE.SphereGeometry(3.2, 64, 64);
+      const bodyMat = new THREE.MeshStandardMaterial({
+        map: bodyTex,
+        roughness: 0.78,
+        metalness: 0.04,
+        emissive: new THREE.Color('#3a3020'),
+        emissiveIntensity: 0.35
+      });
+      saturnBodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
+      // 土星特有の扁平率を再現
+      saturnBodyMesh.scale.set(1.0, 0.905, 1.0);
+      tiltGroup.add(saturnBodyMesh);
+
+      // 土星の輪（カスタムシェーダーで C環 / B環 / カッシーニの間隙 / A環 / エンケの間隙 / 影 を精細描画）
+      const innerR = 4.05;
+      const outerR = 7.95;
+      const ringGeo = new THREE.RingGeometry(innerR, outerR, 128, 2);
+
+      const ringMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uInnerR: { value: innerR },
+          uOuterR: { value: outerR }
+        },
+        vertexShader: /* glsl */ `
+          varying vec3 vLocalPos;
+          void main() {
+            vLocalPos = position;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uInnerR;
+          uniform float uOuterR;
+          varying vec3 vLocalPos;
+
+          void main() {
+            float r = length(vLocalPos.xy);
+            float t = (r - uInnerR) / (uOuterR - uInnerR);
+            if (t < 0.0 || t > 1.0) discard;
+
+            // 細かい同心円状の氷粒バンド構造
+            float fineRipples = 0.88 + 0.12 * sin(t * 145.0) * cos(t * 47.0);
+
+            // C環 (0.00 - 0.19): 淡く半透明
+            // B環 (0.19 - 0.58): 明るく高密度
+            // カッシーニの間隙 (0.58 - 0.65): 暗い隙間
+            // A環 (0.65 - 0.94): やや落ち着いた明るさ
+            // エンケの間隙 (0.87 - 0.89): 細い切れ目
+            // F環 (0.97 - 0.995): 繊細な外縁リング
+            float density = 0.0;
+            vec3 color = vec3(0.86, 0.78, 0.63);
+
+            if (t < 0.19) {
+              density = smoothstep(0.0, 0.06, t) * 0.24;
+              color = vec3(0.68, 0.63, 0.56);
+            } else if (t < 0.58) {
+              density = 0.82 + 0.14 * sin((t - 0.19) * 26.0);
+              color = mix(vec3(0.95, 0.88, 0.73), vec3(0.84, 0.74, 0.58), sin(t * 20.0) * 0.5 + 0.5);
+            } else if (t < 0.65) {
+              // カッシーニの間隙
+              density = 0.07;
+              color = vec3(0.45, 0.42, 0.38);
+            } else if (t < 0.94) {
+              density = 0.64 * (1.0 - smoothstep(0.865, 0.875, t) * (1.0 - smoothstep(0.885, 0.895, t)) * 0.85);
+              color = vec3(0.83, 0.77, 0.66);
+            } else if (t > 0.968 && t < 0.992) {
+              density = 0.35;
+              color = vec3(0.9, 0.84, 0.72);
+            }
+
+            // 外縁の滑らかなフェード
+            density *= (1.0 - smoothstep(0.985, 1.0, t)) * fineRipples;
+
+            // 土星本体が輪に落とすわずかな影のニュアンス
+            float angleShade = 0.78 + 0.22 * (vLocalPos.x / max(0.001, r));
+            float backShadow = smoothstep(-0.35, 0.25, vLocalPos.y / max(0.001, r) + 0.65);
+
+            gl_FragColor = vec4(color * angleShade * (0.68 + 0.32 * backShadow), clamp(density * 0.92, 0.0, 0.95));
+          }
+        `,
+        transparent: true,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      });
+
+      const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+      ringMesh.rotation.x = Math.PI / 2;
+      tiltGroup.add(ringMesh);
+
+      // 淡い黄金色のハロー
+      saturnGroup.add(createGlowSprite('#ffe4b5', 16.5, 0.25));
+
+      // 天体ラベル
+      const label = createTextLabelSprite('土星', 'SATURN', 'rgba(255, 224, 172, 0.88)', 13);
+      label.position.set(0, -6.4, 0);
+      saturnGroup.add(label);
+
+      skyRoot.add(saturnGroup);
+    }
+
+    // =========================================================================
+    // 5. 流れ星（シューティングスター）システム
+    // =========================================================================
+    const activeMeteors = [];
+    const meteorHeadTexture = createGlowTexture('#ffffff');
+
+    function spawnMeteor(inCurrentView = true) {
+      const dist = 86 + Math.random() * 14;
+      let startDir;
+      let moveTangent;
+
+      if (inCurrentView) {
+        // 現在のカメラの視界内の上部〜側方から斜め下へ流れるように計算
+        const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion).normalize();
+        const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion).normalize();
+
+        const sideSign = Math.random() > 0.5 ? 1 : -1;
+        const offsetX = sideSign * (0.14 + Math.random() * 0.36);
+        const offsetY = 0.16 + Math.random() * 0.24;
+
+        startDir = forward.clone()
+          .addScaledVector(right, offsetX)
+          .addScaledVector(up, offsetY)
+          .normalize();
+
+        // 反対側の斜め下方向へ走る接線ベクトル
+        moveTangent = right.clone()
+          .multiplyScalar(-sideSign * (0.75 + Math.random() * 0.45))
+          .addScaledVector(up, -(0.55 + Math.random() * 0.45))
+          .normalize();
+      } else {
+        // 全天のランダムな位置から流れる自然流星
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.acos(0.15 + Math.random() * 0.85); // 主に上半球
+        startDir = new THREE.Vector3(
+          Math.sin(phi) * Math.cos(theta),
+          Math.cos(phi),
+          Math.sin(phi) * Math.sin(theta)
+        ).normalize();
+
+        const randAxis = new THREE.Vector3(Math.random() - 0.5, -0.8, Math.random() - 0.5).normalize();
+        moveTangent = new THREE.Vector3().crossVectors(startDir, randAxis).normalize();
+      }
+
+      const startPos = startDir.clone().multiplyScalar(dist);
+      const speed = 44 + Math.random() * 24;
+      const tailLength = 15 + Math.random() * 11;
+      const duration = 0.85 + Math.random() * 0.45;
+
+      // 滑らかに尾が減衰するリボン（20セグメントのライン＋先端輝点）
+      const segments = 22;
+      const positions = new Float32Array((segments + 1) * 3);
+      const progress = new Float32Array(segments + 1);
+      for (let i = 0; i <= segments; i++) {
+        progress[i] = i / segments; // 0 = 先端, 1 = 尾の端
+      }
+
+      const lineGeo = new THREE.BufferGeometry();
+      lineGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      lineGeo.setAttribute('aProgress', new THREE.BufferAttribute(progress, 1));
+
+      // 青白・シアン・ほんのり金色などの流星色バリエーション
+      const tintChoices = [
+        new THREE.Color('#c8ecff'),
+        new THREE.Color('#ffffff'),
+        new THREE.Color('#a6e6ff'),
+        new THREE.Color('#ffe8c4')
+      ];
+      const meteorColor = tintChoices[Math.floor(Math.random() * tintChoices.length)];
+
+      const lineMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uOpacity: { value: 1.0 },
+          uColor: { value: meteorColor }
+        },
+        vertexShader: /* glsl */ `
+          attribute float aProgress;
+          varying float vProgress;
+          void main() {
+            vProgress = aProgress;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uOpacity;
+          uniform vec3 uColor;
+          varying float vProgress;
+          void main() {
+            float fade = pow(max(0.0001, 1.0 - vProgress), 2.2);
+            vec3 col = mix(vec3(1.0), uColor, smoothstep(0.0, 0.35, vProgress));
+            gl_FragColor = vec4(col, fade * uOpacity);
+          }
+        `,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      });
+
+      const line = new THREE.Line(lineGeo, lineMat);
+      scene.add(line);
+
+      // 流星の先端に輝く光のコア（共有テクスチャを利用して軽量化）
+      const headMat = new THREE.SpriteMaterial({
+        map: meteorHeadTexture,
+        color: meteorColor,
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      });
+      const headSprite = new THREE.Sprite(headMat);
+      headSprite.scale.set(4.6, 4.6, 1);
+      headSprite.position.copy(startPos);
+      scene.add(headSprite);
+
+      activeMeteors.push({
+        line,
+        lineGeo,
+        lineMat,
+        headSprite,
+        startPos,
+        dir: moveTangent,
+        speed,
+        tailLength,
+        age: 0,
+        duration,
+        segments
+      });
+    }
+
+    function updateMeteors(dt) {
+      for (let i = activeMeteors.length - 1; i >= 0; i--) {
+        const m = activeMeteors[i];
+        m.age += dt;
+        const ratio = m.age / m.duration;
+
+        if (ratio >= 1.0) {
+          scene.remove(m.line);
+          scene.remove(m.headSprite);
+          m.lineGeo.dispose();
+          m.lineMat.dispose();
+          m.headSprite.material.dispose();
+          activeMeteors.splice(i, 1);
+          continue;
+        }
+
+        // フェードイン → 明るく燃焼 → フェードアウト
+        const envelope = Math.sin(Math.min(1, ratio / 0.15) * Math.PI * 0.5)
+                       * (1.0 - smoothstepJS(0.55, 1.0, ratio));
+
+        const headPos = m.startPos.clone().addScaledVector(m.dir, m.speed * m.age);
+        const currentTail = m.tailLength * Math.min(1.0, ratio * 3.8);
+
+        const posAttr = m.lineGeo.attributes.position;
+        for (let s = 0; s <= m.segments; s++) {
+          const frac = s / m.segments;
+          const p = headPos.clone().addScaledVector(m.dir, -currentTail * frac);
+          posAttr.setXYZ(s, p.x, p.y, p.z);
+        }
+        posAttr.needsUpdate = true;
+
+        m.lineMat.uniforms.uOpacity.value = envelope;
+        m.headSprite.position.copy(headPos);
+        m.headSprite.material.opacity = envelope * 0.95;
+        const headScale = 3.2 + 2.4 * envelope;
+        m.headSprite.scale.set(headScale, headScale, 1);
+      }
+    }
+
+    function smoothstepJS(edge0, edge1, x) {
+      const t = THREE.MathUtils.clamp((x - edge0) / (edge1 - edge0), 0, 1);
+      return t * t * (3 - 2 * t);
+    }
+
+    // =========================================================================
+    // シーン構築
+    // =========================================================================
+    createStarfield();
+    createMilkyWay();
+    createConstellations();
+    createMoon();
+    createSaturn();
+
+    // =========================================================================
+    // 6. ジャイロセンサー（DeviceOrientation）＋ ドラッグ操作コントローラー
+    // =========================================================================
+    let isStarted = false;
+    let gyroActive = false;
+    let screenOrientationRad = 0;
+
+    // ドラッグ操作用のオイラー角（ラジアン）
+    let dragYaw = 0;
+    let dragPitch = THREE.MathUtils.degToRad(18); // 起動時は少し見上げる角度
+    let gyroYawOffset = 0; // ジャイロ有効時にドラッグで方位微調整もできるオフセット
+
+    const targetQuaternion = new THREE.Quaternion();
+    const deviceEuler = new THREE.Euler();
+    const zeeAxis = new THREE.Vector3(0, 0, 1);
+    const upAxis = new THREE.Vector3(0, 1, 0);
+    const qScreenAdjust = new THREE.Quaternion();
+    const qCameraOffset = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5)); // -90° around X
+    const qYawOffset = new THREE.Quaternion();
+
+    function updateScreenOrientation() {
+      const angle = (window.screen && window.screen.orientation && typeof window.screen.orientation.angle === 'number')
+        ? window.screen.orientation.angle
+        : (typeof window.orientation === 'number' ? window.orientation : 0);
+      screenOrientationRad = THREE.MathUtils.degToRad(angle);
+    }
+    updateScreenOrientation();
+    window.addEventListener('orientationchange', updateScreenOrientation);
+    if (window.screen && window.screen.orientation) {
+      window.screen.orientation.addEventListener('change', updateScreenOrientation);
+    }
+
+    function onDeviceOrientation(event) {
+      // PCや未対応端末で null 値のイベントが来た場合は無視
+      if (event.alpha === null || event.beta === null || event.gamma === null) {
+        return;
+      }
+
+      if (!gyroActive) {
+        gyroActive = true;
+        modeDotEl.classList.add('gyro');
+        modeLabelEl.textContent = 'ジャイロ連動中';
+      }
+
+      const alpha = THREE.MathUtils.degToRad(event.alpha); // Z軸 (0..360)
+      const beta = THREE.MathUtils.degToRad(event.beta);   // X軸 (-180..180)
+      const gamma = THREE.MathUtils.degToRad(event.gamma); // Y軸 (-90..90)
+
+      // ジンバルロックを回避しつつ背面カメラ視線に一致させる標準クォータニオン合成
+      deviceEuler.set(beta, alpha, -gamma, 'YXZ');
+      targetQuaternion.setFromEuler(deviceEuler);
+      targetQuaternion.multiply(qCameraOffset);
+      qScreenAdjust.setFromAxisAngle(zeeAxis, -screenOrientationRad);
+      targetQuaternion.multiply(qScreenAdjust);
+
+      // ユーザーがドラッグで加えた方位オフセットを反映
+      if (Math.abs(gyroYawOffset) > 0.0001) {
+        qYawOffset.setFromAxisAngle(upAxis, gyroYawOffset);
+        targetQuaternion.premultiply(qYawOffset);
+      }
+    }
+
+    // マウス・タッチドラッグ操作（PCテストおよび手動視点操作用）
+    let isPointerDown = false;
+    let lastPointerX = 0;
+    let lastPointerY = 0;
+
+    containerEl.addEventListener('pointerdown', (e) => {
+      if (!isStarted) return;
+      isPointerDown = true;
+      lastPointerX = e.clientX;
+      lastPointerY = e.clientY;
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (!isPointerDown || !isStarted) return;
+      const dx = e.clientX - lastPointerX;
+      const dy = e.clientY - lastPointerY;
+      lastPointerX = e.clientX;
+      lastPointerY = e.clientY;
+
+      const sensitivity = 0.0042;
+      if (gyroActive) {
+        // ジャイロ有効時は左右スワイプで星座の方位オフセットを微調整可能
+        gyroYawOffset += dx * sensitivity;
+      } else {
+        dragYaw += dx * sensitivity;
+        dragPitch = THREE.MathUtils.clamp(
+          dragPitch + dy * sensitivity,
+          THREE.MathUtils.degToRad(-85),
+          THREE.MathUtils.degToRad(85)
+        );
+      }
+    });
+
+    window.addEventListener('pointerup', () => {
+      isPointerDown = false;
+    });
+    window.addEventListener('pointercancel', () => {
+      isPointerDown = false;
+    });
+
+    // =========================================================================
+    // 7. 起動シーケンス（iOSセンサー許可 → 背面カメラ起動 → AR開始）
+    // =========================================================================
+    async function startPlanetarium() {
+      startBtn.disabled = true;
+      startBtn.textContent = '準備中...';
+
+      // 【重要】iOS 13+ Safariでは、ユーザージェスチャー（タップ）の直後に
+      // 他のawaitより先に DeviceOrientationEvent.requestPermission() を呼ぶ必要がある
+      let gyroPermissionNote = '';
+      if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+        try {
+          const perm = await DeviceOrientationEvent.requestPermission();
+          if (perm === 'granted') {
+            window.addEventListener('deviceorientation', onDeviceOrientation, true);
+          } else {
+            gyroPermissionNote = 'センサー未許可のためドラッグ操作モードで起動しました';
+          }
+        } catch (err) {
+          console.warn('DeviceOrientation permission error:', err);
+          gyroPermissionNote = 'センサー取得に失敗したためドラッグ操作モードを使用します';
+        }
+      } else if ('DeviceOrientationEvent' in window) {
+        window.addEventListener('deviceorientation', onDeviceOrientation, true);
+      }
+
+      // 背面カメラ映像の取得（facingMode: "environment"）
+      let cameraReady = false;
+      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: false,
+            video: {
+              facingMode: { ideal: 'environment' },
+              width: { ideal: 1280 },
+              height: { ideal: 720 }
+            }
+          });
+          videoEl.srcObject = stream;
+          videoEl.setAttribute('playsinline', '');
+          videoEl.setAttribute('webkit-playsinline', '');
+          await videoEl.play();
+          videoEl.classList.add('active');
+          nightOverlayEl.classList.add('ar-mode');
+          cameraReady = true;
+        } catch (err) {
+          console.warn('Camera access unavailable:', err);
+        }
+      }
+
+      // 鑑賞画面へ切り替え
+      isStarted = true;
+      startScreenEl.classList.add('hidden');
+      topHudEl.classList.add('visible');
+      controlsEl.classList.add('visible');
+
+      if (!cameraReady && gyroPermissionNote) {
+        showToast('夜空モード（ドラッグ操作）で起動しました', 3200);
+      } else if (!cameraReady) {
+        showToast('カメラ未検出のため夜空モードで表示しています', 3000);
+      } else if (gyroPermissionNote) {
+        showToast(gyroPermissionNote, 3200);
+      } else {
+        showToast('スマホを空にかざして360°の星空をお楽しみください', 3000);
+      }
+
+      // 起動直後に歓迎の流れ星を1つ演出
+      setTimeout(() => spawnMeteor(true), 900);
+    }
+
+    startBtn.addEventListener('click', startPlanetarium);
+
+    // =========================================================================
+    // 8. 下部ボタン操作（星座線ON/OFF・流れ星を流す）
+    // =========================================================================
+    let showConstellations = true;
+    let constellationOpacityFactor = 1.0;
+
+    toggleConstellationBtn.addEventListener('click', () => {
+      showConstellations = !showConstellations;
+      toggleConstellationBtn.classList.toggle('active', showConstellations);
+      constellationBtnText.textContent = showConstellations ? '星座線 ON' : '星座線 OFF';
+    });
+
+    meteorBtn.addEventListener('click', () => {
+      spawnMeteor(true);
+      // 少し遅れて小さな伴星を流して気持ちよい演出に
+      if (Math.random() < 0.65) {
+        setTimeout(() => spawnMeteor(true), 180 + Math.random() * 260);
+      }
+    });
+
+    // =========================================================================
+    // 9. リサイズ処理 & メインアニメーションループ
+    // =========================================================================
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      renderer.setPixelRatio(dpr);
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      starUniforms.uPixelRatio.value = dpr;
+    });
+
+    // 現在向いている方位・仰角のHUD更新用
+    const lookDir = new THREE.Vector3();
+    const compassNames = ['北', '北東', '東', '南東', '南', '南西', '西', '北西'];
+    let hudUpdateAccum = 0;
+
+    let autoMeteorTimer = 7.5;
+    const clock = new THREE.Clock();
+    const dragEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+    const dragQuat = new THREE.Quaternion();
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const elapsed = clock.getElapsedTime();
+      starUniforms.uTime.value = elapsed;
+
+      // 月と土星のゆっくりとした自転
+      if (moonMesh) {
+        moonMesh.rotation.y += dt * 0.065;
+      }
+      if (saturnBodyMesh) {
+        saturnBodyMesh.rotation.y += dt * 0.14;
+      }
+
+      // 星座線＆ラベルの滑らかなフェード切替
+      const targetVis = showConstellations ? 1.0 : 0.0;
+      constellationOpacityFactor += (targetVis - constellationOpacityFactor) * Math.min(1, dt * 8);
+      constellationLineGroup.visible = constellationOpacityFactor > 0.01;
+      if (constellationLineGroup.visible) {
+        for (const mat of constellationLineMaterials) {
+          mat.opacity = mat.userData.baseOpacity * constellationOpacityFactor;
+        }
+        for (const sprite of constellationLabelSprites) {
+          sprite.material.opacity = sprite.userData.baseOpacity * constellationOpacityFactor;
+        }
+      }
+
+      // カメラ姿勢の更新
+      if (!isStarted) {
+        // 起動画面表示中は背景でゆっくり星空をパンさせて期待感を演出
+        dragEuler.set(
+          THREE.MathUtils.degToRad(16) + Math.sin(elapsed * 0.12) * 0.08,
+          elapsed * 0.045,
+          0,
+          'YXZ'
+        );
+        camera.quaternion.setFromEuler(dragEuler);
+      } else if (gyroActive) {
+        // ジャイロ姿勢へ滑らかに球面線形補間（微小な手ブレを低減）
+        camera.quaternion.slerp(targetQuaternion, Math.min(1, dt * 14));
+      } else {
+        // PC・ドラッグ操作時のカメラ姿勢
+        dragEuler.set(dragPitch, dragYaw, 0, 'YXZ');
+        dragQuat.setFromEuler(dragEuler);
+        camera.quaternion.slerp(dragQuat, Math.min(1, dt * 15));
+      }
+
+      // 自然発生の流れ星（約8〜15秒ごと）
+      if (isStarted) {
+        autoMeteorTimer -= dt;
+        if (autoMeteorTimer <= 0) {
+          spawnMeteor(false);
+          autoMeteorTimer = 8 + Math.random() * 7;
+        }
+      }
+
+      updateMeteors(dt);
+
+      // 上部HUDの方位・仰角表示を約5fpsで更新
+      if (isStarted) {
+        hudUpdateAccum += dt;
+        if (hudUpdateAccum > 0.18) {
+          hudUpdateAccum = 0;
+          lookDir.set(0, 0, -1).applyQuaternion(camera.quaternion);
+          const elevDeg = Math.round(THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(lookDir.y, -1, 1))));
+          let azDeg = Math.round(THREE.MathUtils.radToDeg(Math.atan2(lookDir.x, -lookDir.z)));
+          if (azDeg < 0) azDeg += 360;
+          const compass = compassNames[Math.round(azDeg / 45) % 8];
+          const sign = elevDeg >= 0 ? '+' : '';
+          headingPillEl.textContent = `${compass} ${azDeg}° / 仰角 ${sign}${elevDeg}°`;
+        }
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    animate();
+  </script>
+</body>
+</html>
