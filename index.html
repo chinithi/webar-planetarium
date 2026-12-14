@@ -6,6 +6,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>WebAR プラネタリウム</title>
+  <!-- クライアントサイドQRコード生成ライブラリ（外部API不使用） -->
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@2.0.4/dist/qrcode.min.js" defer></script>
   <style>
     *, *::before, *::after {
       box-sizing: border-box;
@@ -87,8 +89,9 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      padding: 28px;
+      padding: 24px;
       text-align: center;
+      overflow-y: auto;
       background: radial-gradient(circle at 50% 42%, rgba(12, 24, 68, 0.62) 0%, rgba(3, 7, 22, 0.86) 100%);
       backdrop-filter: blur(8px);
       -webkit-backdrop-filter: blur(8px);
@@ -101,6 +104,23 @@
       pointer-events: none;
     }
 
+    .start-layout {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 20px;
+      width: 100%;
+      max-width: 780px;
+    }
+
+    @media (min-width: 780px) {
+      .start-layout {
+        flex-direction: row;
+        align-items: stretch;
+      }
+    }
+
     .start-card {
       max-width: 400px;
       width: 100%;
@@ -109,6 +129,107 @@
       background: linear-gradient(160deg, rgba(16, 30, 74, 0.72), rgba(7, 13, 36, 0.84));
       border: 1px solid rgba(138, 188, 255, 0.24);
       box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+
+    /* PC表示用：スマホ読み取りQRコードカード */
+    #pc-qr-card {
+      display: none;
+      max-width: 310px;
+      width: 100%;
+      padding: 28px 24px 24px;
+      border-radius: 24px;
+      background: linear-gradient(160deg, rgba(14, 28, 70, 0.72), rgba(6, 12, 34, 0.84));
+      border: 1px solid rgba(138, 188, 255, 0.24);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+    }
+
+    #pc-qr-card.visible {
+      display: flex;
+    }
+
+    .qr-heading {
+      font-size: 0.96rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      color: #d8ebff;
+    }
+
+    .qr-desc {
+      font-size: 0.76rem;
+      line-height: 1.55;
+      color: rgba(202, 222, 250, 0.8);
+    }
+
+    .qr-frame {
+      padding: 12px;
+      border-radius: 16px;
+      background: #ffffff;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #qr-canvas {
+      display: block;
+      width: 168px;
+      height: 168px;
+      image-rendering: pixelated;
+    }
+
+    .qr-url-row {
+      width: 100%;
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+
+    #qr-url-input {
+      flex: 1;
+      min-width: 0;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid rgba(148, 197, 255, 0.28);
+      background: rgba(5, 11, 30, 0.72);
+      color: #dcecff;
+      font-size: 0.74rem;
+      outline: none;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    #qr-url-input:focus {
+      border-color: rgba(125, 211, 252, 0.75);
+    }
+
+    #qr-copy-btn {
+      padding: 8px 11px;
+      border-radius: 10px;
+      border: 1px solid rgba(148, 197, 255, 0.32);
+      background: rgba(37, 99, 235, 0.45);
+      color: #eef6ff;
+      font-size: 0.74rem;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background 0.18s ease;
+    }
+
+    #qr-copy-btn:hover {
+      background: rgba(59, 130, 246, 0.7);
+    }
+
+    .qr-hint {
+      font-size: 0.7rem;
+      line-height: 1.5;
+      color: rgba(176, 204, 244, 0.72);
     }
 
     .emblem {
@@ -331,18 +452,38 @@
 
   <!-- 起動画面 -->
   <div id="start-screen">
-    <div class="start-card">
-      <div class="emblem" aria-hidden="true">✦</div>
-      <h1 class="start-title">WebAR プラネタリウム</h1>
-      <p class="start-subtitle">
-        スマホの背面カメラとジャイロセンサーを使って、<br />
-        いつもの部屋を360°の満天の星空に変えます。
-      </p>
-      <button id="start-btn" type="button">プラネタリウムを開始</button>
-      <p class="start-note">
-        ※ カメラとモーションセンサーの許可を求められた場合は「許可」をタップしてください。<br />
-        PCブラウザではドラッグ操作で全天を見渡せます。
-      </p>
+    <div class="start-layout">
+      <div class="start-card">
+        <div class="emblem" aria-hidden="true">✦</div>
+        <h1 class="start-title">WebAR プラネタリウム</h1>
+        <p class="start-subtitle">
+          スマホの背面カメラとジャイロセンサーを使って、<br />
+          いつもの部屋を360°の満天の星空に変えます。
+        </p>
+        <button id="start-btn" type="button">プラネタリウムを開始</button>
+        <p class="start-note">
+          ※ カメラとモーションセンサーの許可を求められた場合は「許可」をタップしてください。<br />
+          PCブラウザではドラッグ操作で全天を見渡せます。
+        </p>
+      </div>
+
+      <!-- PCで開いたときに自動表示されるスマホ用QRコード -->
+      <aside id="pc-qr-card" aria-label="スマホで開く用QRコード">
+        <div class="qr-heading">スマホで開く</div>
+        <p id="qr-desc" class="qr-desc">
+          スマホのカメラで読み取ると、<br />そのまま WebAR を起動できます。
+        </p>
+        <div class="qr-frame">
+          <canvas id="qr-canvas" width="240" height="240"></canvas>
+        </div>
+        <div class="qr-url-row">
+          <input id="qr-url-input" type="url" spellcheck="false" aria-label="QRコード化するURL" />
+          <button id="qr-copy-btn" type="button">コピー</button>
+        </div>
+        <p id="qr-hint" class="qr-hint">
+          iPhone は Safari、Android は Chrome で開いてください。
+        </p>
+      </aside>
     </div>
   </div>
 
@@ -390,6 +531,11 @@
     const toggleConstellationBtn = document.getElementById('toggle-constellation-btn');
     const constellationBtnText = document.getElementById('constellation-btn-text');
     const meteorBtn = document.getElementById('meteor-btn');
+    const pcQrCardEl = document.getElementById('pc-qr-card');
+    const qrDescEl = document.getElementById('qr-desc');
+    const qrCanvasEl = document.getElementById('qr-canvas');
+    const qrUrlInputEl = document.getElementById('qr-url-input');
+    const qrCopyBtn = document.getElementById('qr-copy-btn');
 
     let toastTimer = null;
     function showToast(message, duration = 2800) {
@@ -398,6 +544,114 @@
       clearTimeout(toastTimer);
       toastTimer = setTimeout(() => toastEl.classList.remove('show'), duration);
     }
+
+    // =========================================================================
+    // PC表示用：スマホ読み取りQRコードの自動生成（外部API不使用）
+    // =========================================================================
+    function renderQrToCanvas(url) {
+      const ctx = qrCanvasEl.getContext('2d');
+      const targetUrl = (url || '').trim();
+
+      if (!targetUrl || typeof window.qrcode !== 'function') {
+        qrCanvasEl.width = 240;
+        qrCanvasEl.height = 240;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, 240, 240);
+        ctx.fillStyle = '#475569';
+        ctx.font = '13px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(
+          typeof window.qrcode !== 'function' ? 'QRライブラリ読込中...' : 'URLを入力してください',
+          120,
+          120
+        );
+        return;
+      }
+
+      try {
+        const qr = window.qrcode(0, 'M');
+        qr.addData(targetUrl);
+        qr.make();
+
+        const moduleCount = qr.getModuleCount();
+        const quietZone = 3;
+        const totalModules = moduleCount + quietZone * 2;
+        const cellSize = Math.max(3, Math.floor(240 / totalModules));
+        const size = totalModules * cellSize;
+
+        qrCanvasEl.width = size;
+        qrCanvasEl.height = size;
+
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, size, size);
+
+        ctx.fillStyle = '#091433';
+        for (let row = 0; row < moduleCount; row++) {
+          for (let col = 0; col < moduleCount; col++) {
+            if (qr.isDark(row, col)) {
+              ctx.fillRect(
+                (col + quietZone) * cellSize,
+                (row + quietZone) * cellSize,
+                cellSize,
+                cellSize
+              );
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('QR generation error:', err);
+      }
+    }
+
+    function initPcQrPanel() {
+      const isMobileDevice = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
+        || (navigator.maxTouchPoints > 1 && window.innerWidth < 768);
+
+      // スマホ実機で開いている場合はQRパネルを隠して画面を広く使う
+      if (isMobileDevice) return;
+
+      pcQrCardEl.classList.add('visible');
+
+      const currentUrl = window.location.href;
+      const isPublicHttps = window.location.protocol === 'https:';
+
+      if (isPublicHttps) {
+        qrUrlInputEl.value = currentUrl;
+      } else {
+        qrUrlInputEl.placeholder = 'https://ユーザー名.github.io/webar-planetarium/';
+        qrUrlInputEl.value = currentUrl;
+        qrDescEl.innerHTML = 'GitHub Pages に公開すると公開URLのQRが自動表示されます。<br />下の欄に公開URLを入力してもQR化できます。';
+      }
+
+      renderQrToCanvas(qrUrlInputEl.value);
+
+      qrUrlInputEl.addEventListener('input', () => {
+        renderQrToCanvas(qrUrlInputEl.value);
+      });
+
+      qrCopyBtn.addEventListener('click', async () => {
+        const val = qrUrlInputEl.value.trim();
+        if (!val) return;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(val);
+          } else {
+            qrUrlInputEl.select();
+            document.execCommand('copy');
+          }
+          showToast('URLをコピーしました', 2000);
+        } catch {
+          qrUrlInputEl.select();
+          showToast('URLを選択しました（Ctrl+Cでコピー）', 2200);
+        }
+      });
+
+      // deferスクリプトの遅延に備えてload完了時にも確実に再描画
+      window.addEventListener('load', () => renderQrToCanvas(qrUrlInputEl.value));
+    }
+
+    initPcQrPanel();
 
     // =========================================================================
     // Three.js 基本セットアップ
